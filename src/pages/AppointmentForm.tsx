@@ -225,6 +225,34 @@ function AppointmentForm({ existing }: { existing: Appointment | null }) {
     [promotions, services, selectedServiceIds.join(','), f.date, f.promoIds.join(',')],
   );
 
+  // Paquetes y promociones de varios servicios vigentes: se ofrecen al elegir servicios
+  const packageOffers = useMemo(
+    () =>
+      promotions.filter(
+        (p) =>
+          p.service_ids.length >= 2 &&
+          (!!p.requires_all || p.promo_type === 'fixed_price') &&
+          isPromotionValidOn(p, f.date) &&
+          p.service_ids.every((id) => services.some((s) => s.id === id && s.active)),
+      ),
+    [promotions, services, f.date],
+  );
+  /** Elegir un paquete: suma a la cita los servicios que falten (sin duplicar) y le aplica la promoción. */
+  const selectPackage = (p: Promotion) =>
+    setF((s) => {
+      if (s.promoIds.includes(p.id)) return s;
+      const have = new Set(s.services.map((l) => l.service_id));
+      const missing = p.service_ids.filter((id) => !have.has(id)).map((id) => services.find((x) => x.id === id)).filter(Boolean) as Service[];
+      return {
+        ...s,
+        services: [...s.services, ...missing.map(serviceToLine)],
+        currency: s.services.length || !missing.length ? s.currency : missing[0].currency,
+        hasPromo: true,
+        manualSpecial: '',
+        storedPromos: [],
+        promoIds: [p.id],
+      };
+    });
   const appliedPromos: AppointmentPromotion[] = useMemo(() => {
     if (!f.hasPromo || f.manualSpecial !== '') return [];
     const fromCatalog = f.promoIds
@@ -508,6 +536,10 @@ function AppointmentForm({ existing }: { existing: Appointment | null }) {
           <FormSection icon={<Sparkles />} title="Servicios">
             <ServicePicker
               services={services.filter((s) => s.active)}
+              packages={packageOffers}
+              catalog={services}
+              selectedPromoIds={f.promoIds}
+              onPickPackage={selectPackage}
               selectedIds={selectedServiceIds}
               onAdd={(s) => {
                 setF((st) => ({ ...st, services: [...st.services, serviceToLine(s)], currency: st.services.length ? st.currency : s.currency }));
@@ -939,9 +971,17 @@ function ClientPicker({
 
 function ServicePicker({
   services,
+  packages,
+  catalog,
+  selectedPromoIds,
+  onPickPackage,
   selectedIds,
   onAdd,
 }: {
+  packages: Promotion[];
+  catalog: Service[];
+  selectedPromoIds: number[];
+  onPickPackage: (p: Promotion) => void;
   services: { id: number; name: string; category: string; price: number; currency: Currency; duration_min: number | null }[];
   selectedIds: number[];
   onAdd: (s: any) => void;
@@ -952,6 +992,8 @@ function ServicePicker({
   const filtered = services.filter(
     (s) => !selectedIds.includes(s.id) && `${s.name} ${s.category}`.toLowerCase().includes(q.trim().toLowerCase()),
   );
+  const qn = q.trim().toLowerCase();
+  const pkgs = packages.filter((p) => !selectedPromoIds.includes(p.id) && `${p.name} ${p.description ?? ''}`.toLowerCase().includes(qn));
   const byCat = filtered.reduce<Record<string, typeof filtered>>((acc, s) => ((acc[s.category] ??= []).push(s), acc), {});
 
   if (!services.length) {
@@ -972,7 +1014,7 @@ function ServicePicker({
         onClick={() => setOpen(!open)}
         className="flex min-h-12 w-full items-center gap-2 rounded-2xl border border-dashed border-lavender-300 bg-white px-4 font-bold text-plum-600 active:bg-lavender-50"
       >
-        <Plus className="size-5" /> Agregar servicio
+        <Plus className="size-5" /> Agregar servicio o paquete
       </button>
       {open && (
         <div className="mt-2 rounded-2xl border border-lavender-200 bg-white p-2 shadow-soft">
@@ -981,6 +1023,38 @@ function ServicePicker({
             <Input value={q} onChange={(e) => setQ(e.target.value)} placeholder="Buscar servicio o categoría…" className="pl-10" autoFocus />
           </div>
           <div className="max-h-80 overflow-y-auto">
+            {pkgs.length > 0 && (
+              <div className="mb-1">
+                <p className="px-3 pt-2 pb-1 text-[11px] font-extrabold tracking-wider text-gold-600 uppercase">✨ Paquetes y promociones</p>
+                {pkgs.map((p) => {
+                  const lines = p.service_ids.map((id) => catalog.find((c) => c.id === id)).filter(Boolean).map((c) => serviceToLine(c as Service));
+                  const r = computePromo(p, lines);
+                  const cur = lines[0] ? (catalog.find((c) => c.id === lines[0].service_id)?.currency ?? 'MXN') : 'MXN';
+                  return (
+                    <button
+                      type="button"
+                      key={`p${p.id}`}
+                      onClick={() => {
+                        onPickPackage(p);
+                        setQ('');
+                        setOpen(false);
+                      }}
+                      className="flex w-full items-center gap-3 rounded-xl bg-blush-50/60 px-3 py-2.5 text-left active:bg-blush-100 hover:bg-blush-50"
+                    >
+                      <span className="min-w-0 flex-1">
+                        <span className="block font-bold text-plum-800">{p.name}</span>
+                        <span className="block text-xs text-plum-500">{lines.map((l) => l.name).join(' + ')}</span>
+                      </span>
+                      <span className="text-right">
+                        <span className="block text-xs text-plum-400 line-through">{formatMoney(r.original, cur)}</span>
+                        <span className="text-sm font-extrabold text-rose-600">{formatMoney(r.special, cur)}</span>
+                      </span>
+                      <Plus className="size-4 text-rose-500" />
+                    </button>
+                  );
+                })}
+              </div>
+            )}
             {Object.entries(byCat).map(([cat, list]) => (
               <div key={cat} className="mb-1">
                 <p className="px-3 pt-2 pb-1 text-[11px] font-extrabold tracking-wider text-gold-600 uppercase">{cat}</p>
@@ -1004,7 +1078,7 @@ function ServicePicker({
                 ))}
               </div>
             ))}
-            {!filtered.length && <p className="px-3 py-4 text-center text-sm text-plum-500">No hay más servicios que coincidan.</p>}
+            {!filtered.length && !pkgs.length && <p className="px-3 py-4 text-center text-sm text-plum-500">No hay más servicios que coincidan.</p>}
           </div>
           <Button type="button" variant="ghost" size="sm" className="mt-1 w-full" onClick={() => setOpen(false)}>
             Listo
