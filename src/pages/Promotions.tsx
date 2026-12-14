@@ -2,7 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import { Download, Gift, Pencil, Plus, Trash2, Wand2 } from 'lucide-react';
 import { Link } from 'react-router-dom';
 import { useState } from 'react';
-import { describePromo, isPromotionValidOn, PROMO_TYPE_LABELS } from '../../shared/domain';
+import { computePromo, describePromo, isPromotionValidOn, PROMO_TYPE_LABELS } from '../../shared/domain';
 import type { Currency, Promotion, PromoType } from '../../shared/types';
 import { useFeedback } from '../components/feedback';
 import { Page, PageHeader } from '../components/Layout';
@@ -77,7 +77,23 @@ export function PromotionsPage() {
                     <div className="min-w-0 flex-1">
                       <p className="font-extrabold text-plum-800">{p.name}</p>
                       <p className="text-sm font-bold text-rose-600">{describePromo(p)}</p>
-                      {p.promo_type === 'fixed_price' && <Money amount={p.value} currency={p.currency} className="hidden" usdClassName="block" />}
+                      {(() => {
+                        const lines = p.service_ids.map((id) => services.find((x) => x.id === id)).filter(Boolean).map((x) => ({ service_id: x!.id, price: Number(x!.price) || 0 }));
+                        if (!lines.length) return p.promo_type === 'fixed_price' ? <Money amount={p.value} currency={p.currency} /> : null;
+                        const r = computePromo(p, lines);
+                        return (
+                          <div className="mt-2 flex items-end gap-4 rounded-xl bg-blush-50/70 px-3 py-2">
+                            <div>
+                              <p className="text-[10px] font-extrabold tracking-wide text-plum-400 uppercase">Precio original</p>
+                              <Money amount={r.original} currency={p.currency} className="text-sm font-bold text-plum-500 line-through" />
+                            </div>
+                            <div>
+                              <p className="text-[10px] font-extrabold tracking-wide text-rose-500 uppercase">Con promoción</p>
+                              <Money amount={r.special} currency={p.currency} className="text-base font-extrabold text-rose-600" />
+                            </div>
+                          </div>
+                        );
+                      })()}
                       {p.description && <p className="mt-1 line-clamp-3 text-xs whitespace-pre-line text-plum-500">{p.description}</p>}
                       <p className="mt-1 text-xs text-plum-500">
                         {p.service_ids.length ? p.service_ids.map(serviceName).join(', ') : 'Aplica a cualquier servicio'}
