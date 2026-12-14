@@ -1046,8 +1046,9 @@ function ServicePicker({
                         <span className="block text-xs text-plum-500">{lines.map((l) => l.name).join(' + ')}</span>
                       </span>
                       <span className="text-right">
-                        <span className="block text-xs text-plum-400 line-through">{formatMoney(r.original, cur)}</span>
-                        <span className="text-sm font-extrabold text-rose-600">{formatMoney(r.special, cur)}</span>
+                        <Price amount={r.original} currency={cur} right className="text-xs text-plum-400 line-through" strike />
+                        <br />
+                        <Price amount={r.special} currency={cur} right className="text-sm font-extrabold text-rose-600" />
                       </span>
                       <Plus className="size-4 text-rose-500" />
                     </button>
